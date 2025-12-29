@@ -91,7 +91,7 @@ class Qwen2_5_VLCausalLMOutputWithPast(ModelOutput):
     # next_pos_lvr:Optional[bool] = False
 
 
-def  set_lvr_loss_fct(loss_lvr_fct: str):
+def set_lvr_loss_fct(loss_lvr_fct: str):
     """
         Set the loss function for LVR.
         Args:
@@ -111,10 +111,6 @@ def  set_lvr_loss_fct(loss_lvr_fct: str):
     else:
         raise ValueError(f"Unsupported lvr_loss: {loss_lvr_fct}")
 
-'''
-    Coconut mode
-    No LVR Head
-'''
 def qwen2_5_mixed_modality_forward_lvr(
     self,
     input_ids: torch.LongTensor = None,
@@ -138,6 +134,8 @@ def qwen2_5_mixed_modality_forward_lvr(
     lvr_tokens_thw: Optional[List[torch.Tensor]] = None,      # This is for TRAINING: Where should the lvr img tokens be
     lvr_mode_switch: Optional[torch.Tensor] = None, # This is for INFERENCE: Which instance in the batch is in lvr mode
     last_position_hidden_state: Optional[torch.FloatTensor] = None, # This is for INFERENCE: last hidden state of the last position
+    lvr_pixel_values: Optional[torch.Tensor] = None,      # New: Separate image input for LVR tokens
+    lvr_image_grid_thw: Optional[torch.LongTensor] = None,  # New: Grid dimensions for LVR image
 ) -> Union[Tuple, Qwen2_5_VLCausalLMOutputWithPast]:
     
     output_attentions = output_attentions if output_attentions is not None else self.config.output_attentions
@@ -208,7 +206,7 @@ def qwen2_5_mixed_modality_forward_lvr(
         inputs_embeds = inputs_embeds.masked_scatter(image_mask_unsqueeze, image_embeds)
 
         # IN TRAINING should we fill the lvr token positions with selected img tokrnd
-        if lvr_tokens is not None:
+        if lvr_tokens is not None or lvr_pixel_values is not None:
             '''
                 Filling the lvr tokens with image embeddings.
                 Applicable when each image input has multiple bboxes
@@ -222,7 +220,14 @@ def qwen2_5_mixed_modality_forward_lvr(
             # seq_positions: flattend LOCAL positions of lvr tokens in the inputs_ids
             batch_indices, seq_positions = torch.nonzero(lvr_mask, as_tuple=True)  
 
-            if isinstance(lvr_tokens,list):
+            if lvr_pixel_values is not None and lvr_image_grid_thw is not None:
+                '''Use separate image input for LVR tokens'''
+                # Get image features from the separate lvr image
+                lvr_image_embeds = self.model.get_image_features(lvr_pixel_values, lvr_image_grid_thw)
+                lvr_image_embeds = torch.cat(lvr_image_embeds, dim=0)
+                selected_lvr_embeds = lvr_image_embeds
+                inputs_embeds[batch_indices, seq_positions] = selected_lvr_embeds
+            elif isinstance(lvr_tokens,list):
                 '''Exrtacting tokens from original image'''
                 #  GLOBAL starting index in `image_embeds` of each image in the batch
                 image_token_offsets = torch.cumsum(
@@ -354,7 +359,7 @@ def qwen2_5_mixed_modality_forward_lvr(
     Coconut mode
     No LVR Head
 '''
-def qwen2_5_mixed_modality_forward_lvr_inference(
+
     self,
     input_ids: torch.LongTensor = None,
     attention_mask: Optional[torch.Tensor] = None,

@@ -334,6 +334,19 @@ class IterableSupervisedDatasetLVR(Dataset):
                 labels=labels,
                 lvr_tokens=lvr_tokens,
             )
+            
+            # If there is a separate lvr_image for LVR tokens, process it here
+            if 'lvr_image' in sources:
+                lvr_image_path = sources['lvr_image']
+                lvr_image_folder = self.data_args.image_folder
+                if not os.path.exists(lvr_image_path):
+                    if not lvr_image_path.startswith("http"):
+                        lvr_image_path = os.path.join(lvr_image_folder, lvr_image_path)
+                
+                lvr_image = get_image_info(lvr_image_path, self.image_min_pixel, self.image_max_pixel, self.image_resized_w, self.image_resized_h)
+                lvr_inputs = processor(text=[""], images=[lvr_image], videos=None, padding=False, do_resize=False, return_tensors='pt')
+                data_dict['lvr_pixel_values'] = lvr_inputs['pixel_values']
+                data_dict['lvr_image_grid_thw'] = lvr_inputs['image_grid_thw']
 
             if pixel_key and grid_key:
                 pixel_values = torch.cat(all_pixel_values, dim=0)
@@ -874,6 +887,8 @@ class PackedDataCollatorForSupervisedDatasetLVR(object):
         all_lvr_tokens = []
         all_pixel_values = []
         all_image_grid_thw = []
+        all_lvr_pixel_values = []
+        all_lvr_image_grid_thw = []
 
         for feature in features:
             # each feature is a packed mini-batch
@@ -884,6 +899,12 @@ class PackedDataCollatorForSupervisedDatasetLVR(object):
             all_lvr_tokens.extend(feature['lvr_tokens'])
             all_pixel_values.append(feature['pixel_values'])
             all_image_grid_thw.append(feature['image_grid_thw'])
+            
+            # Handle lvr pixel values if they exist
+            if 'lvr_pixel_values' in feature:
+                all_lvr_pixel_values.append(feature['lvr_pixel_values'])
+            if 'lvr_image_grid_thw' in feature:
+                all_lvr_image_grid_thw.append(feature['lvr_image_grid_thw'])
         
         # pad all sequences
         max_len = max(len(seq) for seq in all_input_ids)
@@ -913,6 +934,11 @@ class PackedDataCollatorForSupervisedDatasetLVR(object):
             "pixel_values": torch.cat(all_pixel_values),
             "image_grid_thw": torch.cat(all_image_grid_thw),
             }
+        
+        # Add lvr pixel values if they exist
+        if all_lvr_pixel_values:
+            data_dict["lvr_pixel_values"] = torch.cat(all_lvr_pixel_values)
+            data_dict["lvr_image_grid_thw"] = torch.cat(all_lvr_image_grid_thw)
         
         return data_dict
 
