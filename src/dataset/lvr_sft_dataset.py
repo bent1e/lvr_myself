@@ -337,6 +337,19 @@ class SupervisedDatasetLVR(Dataset):
             lvr_tokens=lvr_tokens
         )
 
+        # If there is a separate lvr_image for LVR tokens, process it here
+        if 'lvr_image' in sources:
+            lvr_image_path = sources['lvr_image']
+            lvr_image_folder = self.data_args.image_folder
+            if not os.path.exists(lvr_image_path):
+                if not lvr_image_path.startswith("http"):
+                    lvr_image_path = os.path.join(lvr_image_folder, lvr_image_path)
+            
+            lvr_image = get_image_info(lvr_image_path, self.image_min_pixel, self.image_max_pixel, self.image_resized_w, self.image_resized_h)
+            lvr_inputs = processor(text=[""], images=[lvr_image], videos=None, padding=False, do_resize=False, return_tensors='pt')
+            data_dict['lvr_pixel_values'] = lvr_inputs['pixel_values']
+            data_dict['lvr_image_grid_thw'] = lvr_inputs['image_grid_thw']
+
         if pixel_key and grid_key:
             pixel_values = torch.cat(all_pixel_values, dim=0)
             image_thw = torch.cat(all_image_grid_thw, dim=0)
@@ -364,6 +377,8 @@ class DataCollatorForSupervisedDatasetLVR(object):
         batch_image_thw = []
         batch_second_per_grid_ts = []
         batch_lvr_tokens = []
+        batch_lvr_pixel_values = []
+        batch_lvr_image_thw = []
 
         for example in examples:
             keys = example.keys()
@@ -373,6 +388,11 @@ class DataCollatorForSupervisedDatasetLVR(object):
             elif "pixel_values" in keys:
                 batch_pixel_values.append(example["pixel_values"])
                 batch_image_thw.append(example["image_grid_thw"])
+            
+            # Handle lvr pixel values if they exist
+            if "lvr_pixel_values" in keys:
+                batch_lvr_pixel_values.append(example["lvr_pixel_values"])
+                batch_lvr_image_thw.append(example["lvr_image_grid_thw"])
             
             batch_input_ids.append(example["input_ids"])
             batch_label_ids.append(example["labels"])
@@ -410,6 +430,12 @@ class DataCollatorForSupervisedDatasetLVR(object):
             video_thw = torch.cat(batch_video_thw, dim=0)
             data_dict["pixel_values_videos"] = pixel_video_values
             data_dict["video_grid_thw"] = video_thw
+
+        if len(batch_lvr_pixel_values) > 0:
+            lvr_pixel_values = torch.cat(batch_lvr_pixel_values, dim=0)
+            lvr_image_thw = torch.cat(batch_lvr_image_thw, dim=0)
+            data_dict["lvr_pixel_values"] = lvr_pixel_values
+            data_dict["lvr_image_grid_thw"] = lvr_image_thw
 
         if len(batch_second_per_grid_ts) > 0:
             data_dict["second_per_grid_ts"] = batch_second_per_grid_ts
